@@ -89,6 +89,7 @@ Dates use 12-hour time with AM/PM.
 - `bun run test`: run Vitest (never plain `bun test`)
 - `bun run type-check`: strict type check
 - `bun run lint`: ESLint (bans type assertions, non-null `!`, and `any`)
+- `bun run format`: Prettier over `src/` (rewrites files). `bun run format:check` only checks; the PR workflow runs it and fails an unformatted PR
 - `bun run build`: production build into `dist/`
 - `bunx firebase-tools@latest deploy --only firestore`: deploy rules and indexes
 
@@ -117,7 +118,7 @@ Dates use 12-hour time with AM/PM.
 - Always write complete files. Never use "// rest of code" placeholders.
 - Shared types live in `src/types.ts`. App data lives in Firestore, never in `src/`.
 - Do not store a Firebase `User` in reactive state (store a plain snapshot; see `stores/auth.ts`).
-- Run `bun run type-check` before every commit, and `bun run test` (never plain `bun test`).
+- Run `bun run format`, `bun run type-check` and `bun run test` (never plain `bun test`) before every commit.
 - Lint gotchas: `vi.fn<() => void>()` needs type parameters; Firestore data is `DocumentData`, so
   read it with small mapper functions (`typeof x === 'string' ? x : ''`) instead of `as`.
 - Test Firestore rules with the emulator before shipping rule changes:
