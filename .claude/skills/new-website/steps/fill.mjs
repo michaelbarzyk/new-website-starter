@@ -99,9 +99,95 @@ export function docForm(text, catalog) {
   return String(text).replace(PLACEHOLDER, (whole, key) => catalog[key]?.placeholder ?? whole)
 }
 
+/** Index of the quote that closes the string starting at `from` (or the end of the text if it never closes). */
+function endOfString(raw, from) {
+  const quote = raw[from]
+  for (let i = from + 1; i < raw.length; i++) {
+    if (raw[i] === '\\') i++
+    else if (raw[i] === quote) return i
+  }
+  return raw.length
+}
+
+/** A comment starts at the beginning of the text or after a space or new line, so `https://x` and `src/*.ts` are not comments. */
+function startsComment(raw, i) {
+  return i === 0 || /\s/.test(raw[i - 1])
+}
+
+/**
+ * The first `{` outside any comment that `opens` accepts: `opens(raw, i)` returns the index of the brace when one opens
+ * at `i`, else -1. Text in quotes is not skipped here, because prose before the settings can hold a stray apostrophe.
+ * A `/*` that never closes is just text. Returns -1 when there is no such brace.
+ */
+function firstBraceOutsideComments(raw, opens) {
+  for (let i = 0; i < raw.length; i++) {
+    if (raw[i] === '/' && raw[i + 1] === '/' && startsComment(raw, i)) {
+      const lineEnd = raw.indexOf('\n', i)
+      if (lineEnd === -1) return -1
+      i = lineEnd
+    } else if (raw[i] === '/' && raw[i + 1] === '*' && startsComment(raw, i) && raw.includes('*/', i + 2)) {
+      i = raw.indexOf('*/', i + 2) + 1
+    } else {
+      const found = opens(raw, i)
+      if (found !== -1) return found
+    }
+  }
+  return -1
+}
+
+/** The brace of `firebaseConfig = {` when one starts at `i`. */
+function opensAnchor(raw, i) {
+  const match = /^\bfirebaseConfig\s*=\s*\{/.exec(raw.slice(i))
+  return match === null || (i > 0 && /\w/.test(raw[i - 1])) ? -1 : i + match[0].length - 1
+}
+
+/** Any `{`. */
+function opensBrace(raw, i) {
+  return raw[i] === '{' ? i : -1
+}
+
+/**
+ * Finds the `{ ... }` block that holds the Firebase settings inside whatever was pasted, which may be the whole snippet
+ * from the console: an `import { initializeApp } ...` line first, comments, then `const firebaseConfig = { ... };`, then
+ * `const app = initializeApp(firebaseConfig);`. It starts at the `{` after `firebaseConfig =` (the first `{` when there
+ * is no such word; either way, not one inside a comment) and ends at the `}` that matches it, skipping braces inside
+ * strings and comments.
+ * Returns the positions of the two braces and whether the `firebaseConfig =` start was used (`anchored`), or null when
+ * there is no complete block. Never evaluates code.
+ */
+export function locateFirebaseConfig(text) {
+  const raw = String(text)
+  const anchorAt = firstBraceOutsideComments(raw, opensAnchor)
+  const anchored = anchorAt !== -1
+  const start = anchored ? anchorAt : firstBraceOutsideComments(raw, opensBrace)
+  if (start === -1) return null
+  let depth = 0
+  for (let i = start; i < raw.length; i++) {
+    const char = raw[i]
+    if (char === '"' || char === "'" || char === '`') {
+      i = endOfString(raw, i)
+    } else if (char === '/' && raw[i + 1] === '/') {
+      const lineEnd = raw.indexOf('\n', i)
+      if (lineEnd === -1) return null
+      i = lineEnd
+    } else if (char === '/' && raw[i + 1] === '*') {
+      const close = raw.indexOf('*/', i + 2)
+      if (close === -1) return null
+      i = close + 1
+    } else if (char === '{') {
+      depth++
+    } else if (char === '}') {
+      depth--
+      if (depth === 0) return { start, end: i, anchored }
+    }
+  }
+  return null
+}
+
 /**
  * Reads the Firebase web config from JSON, or from the JavaScript object the Firebase console shows
- * (bare keys, single quotes, trailing commas, a `const firebaseConfig =` prefix). Never evaluates code.
+ * (bare keys, single quotes, trailing commas, a `const firebaseConfig =` prefix, and the import, comment and
+ * `initializeApp` lines around it). Never evaluates code.
  * Throws if it can't be read as an object.
  */
 export function parseFirebaseConfig(text) {
@@ -112,11 +198,10 @@ export function parseFirebaseConfig(text) {
     if (error instanceof NotAnObject) throw error
     // fall through to the JavaScript form
   }
-  const start = raw.indexOf('{')
-  const end = raw.lastIndexOf('}')
-  if (start === -1 || end <= start) throw new Error('no { ... } object found in the config file')
+  const found = locateFirebaseConfig(raw)
+  if (found === null) throw new Error('no { ... } object found in the config file')
   const body = raw
-    .slice(start, end + 1)
+    .slice(found.start, found.end + 1)
     .replace(/^\s*\/\/.*$/gm, '')
     .replace(/([{,]\s*)([A-Za-z_][A-Za-z0-9_]*)\s*:/g, '$1"$2":')
     .replace(/'([^'\\]*)'/g, '"$1"')
